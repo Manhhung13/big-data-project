@@ -25,3 +25,12 @@ stock_market_serving_dashboard_v2/.gitignore
 .env
 .env.*
 !.env.example
+
+/output/
+/artifacts/
+.pytest_cache/
+*.egg-info/
+/data/
+/spark-warehouse/
+/metastore_db/
+derby.log
