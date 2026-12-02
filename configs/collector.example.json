@@ -1,0 +1,5 @@
+{
+  "poll_seconds": 60,
+  "stock": {"url": "", "price_unit": "THOUSAND_VND"},
+  "news_rss": []
+}

@@ -13,6 +13,10 @@ def spark_session(cfg, enable_hive=False, embedded_metastore=None):
     builder = (SparkSession.builder.appName('stock-batch-layer').master(master)
                .config('spark.sql.session.timeZone', 'UTC')
                .config('spark.sql.shuffle.partitions', str(cfg['spark']['shuffle_partitions']))
+               .config('spark.sql.ui.retainedExecutions', '20')
+               .config('spark.ui.retainedJobs', '50')
+               .config('spark.ui.retainedStages', '100')
+               .config('spark.sql.inMemoryColumnarStorage.batchSize', '1000')
                .config('spark.sql.sources.partitionOverwriteMode', 'dynamic'))
     if master.startswith('local'):
         builder = builder.config('spark.locality.wait', '0s')   # see pipeline.check_local_scheduling

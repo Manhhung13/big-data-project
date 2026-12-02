@@ -62,6 +62,15 @@ def recent_events(es, index, symbol, start, limit=200, end=None, event_types=Non
 
 def search_articles(es, index, symbol, start, end=None, text="", limit=100):
     q = symbol_time_filter(symbol, "published_at", start, end)
+    dates = {'gte': start}
+    if end is not None:
+        dates['lt'] = end
+    # Tin thiếu giờ đăng vẫn tìm được theo giờ thu thập, không giả làm published_at.
+    q['bool']['filter'][0] = {'bool': {'minimum_should_match': 1, 'should': [
+        {'range': {'published_at': dates}},
+        {'bool': {'must_not': [{'exists': {'field': 'published_at'}}],
+                  'filter': [{'range': {'crawled_at': dates}}]}}
+    ]}}
     if text.strip():
         q["bool"]["must"] = [{"multi_match": {"query": text.strip(), "fields": ["title^2", "content"]}}]
     r = es.search(index=index, size=limit, query=q, track_total_hits=True,

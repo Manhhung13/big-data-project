@@ -1,0 +1,6 @@
+{
+  "poll_seconds": 60,
+  "news_rss": [
+    {"url": "https://vnexpress.net/rss/kinh-doanh.rss", "source": "vnexpress"}
+  ]
+}

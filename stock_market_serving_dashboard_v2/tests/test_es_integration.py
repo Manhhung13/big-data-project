@@ -1,12 +1,14 @@
 """Opt-in tests. Only the temporary serving-test-<uuid>-* indexes are removed."""
 import os
 import unittest
+import sys
+from pathlib import Path
 from uuid import uuid4
 from elasticsearch.helpers import bulk
 from es_common import es_client, PRICE, FEATURES, NEWS, DENSITY, EVENTS
 from init_indexes import MAPPINGS
 from serving_sink import upsert_action
-from queries import price_series, news_density_series, recent_events, event_summary, related_articles
+from queries import price_series, news_density_series, recent_events, event_summary, related_articles, search_articles
 
 
 @unittest.skipUnless(os.environ.get("RUN_ES_TESTS") == "1", "Set RUN_ES_TESTS=1 for live Elasticsearch checks")
@@ -17,7 +19,8 @@ class ElasticsearchTest(unittest.TestCase):
         cls.prefix = "serving-test-" + uuid4().hex + "-"
         cls.names = {name: cls.prefix + str(i) for i, name in enumerate(MAPPINGS)}
         for name, mapping in MAPPINGS.items():
-            cls.es.indices.create(index=cls.names[name], mappings=mapping,
+            # Create không idempotent: không retry sau timeout khi ES đã tạo index.
+            cls.es.options(request_timeout=90, max_retries=0).indices.create(index=cls.names[name], mappings=mapping,
                                   settings={"number_of_shards": 1, "number_of_replicas": 0})
 
     @classmethod
@@ -26,6 +29,55 @@ class ElasticsearchTest(unittest.TestCase):
             assert name.startswith(cls.prefix) and cls.prefix.startswith("serving-test-")
             cls.es.indices.delete(index=name)
         cls.es.close()
+
+    def test_unknown_news_time_is_searchable_but_not_related_to_event(self):
+        index = self.names[NEWS]
+        bulk(self.es, [{'_op_type': 'index', '_index': index, '_id': 'unknown-time',
+                       '_source': dict(article_id='unknown-time', symbol='FPT', title='FPT thiếu giờ đăng',
+                                       crawled_at='2026-12-02T02:00:00Z', time_quality='MISSING')}], refresh=True)
+        articles, count = search_articles(self.es, index, 'FPT', '2026-12-02T00:00:00Z',
+                                         '2026-12-03T00:00:00Z')
+        self.assertEqual(count, 1)
+        self.assertEqual(articles[0]['article_id'], 'unknown-time')
+        articles, count = related_articles(self.es, index, 'FPT', '2026-12-02T02:00:00Z')
+        self.assertEqual(count, 0)
+
+    def test_reconcile_only_removes_stale_observed_speed_events(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
+        from stock_pipeline.serving import reconcile_speed_events
+        index = self.names[EVENTS]
+        rows = [
+            ('stale', 'speed', 1, '2026-12-02', '2026-12-02T02:30:00Z'),
+            ('current', 'speed', 2, '2026-12-02', '2026-12-02T02:35:00Z'),
+            ('batch', 'batch', 1, '2026-12-02', '2026-12-02T02:30:00Z'),
+            ('other-day', 'speed', 1, '2026-12-01', '2026-12-01T02:30:00Z'),
+            ('future', 'speed', 1, '2026-12-02', '2026-12-02T04:00:00Z'),
+        ]
+        def cleanup_rows():
+            for key, *_ in rows:
+                self.es.options(ignore_status=404).delete(index=index, id=key, refresh=True)
+        self.addCleanup(cleanup_rows)
+        bulk(self.es, [{'_op_type': 'index', '_index': index, '_id': key,
+                       '_source': dict(origin=origin, source_version=version, event_date=day, event_time=at)}
+                      for key, origin, version, day, at in rows], refresh=True)
+        removed = reconcile_speed_events(['2026-12-02'], '2026-12-02T03:00:00Z', 2, index=index)
+        self.assertEqual(removed, 1)
+        for key in ['current', 'batch', 'other-day', 'future']:
+            self.assertTrue(self.es.exists(index=index, id=key))
+
+    def test_provisional_batch_metric_can_be_updated_by_speed(self):
+        index = self.names[DENSITY]
+        key = 'provisional-density'
+        self.addCleanup(lambda: self.es.options(ignore_status=404).delete(index=index, id=key, refresh=True))
+        for doc in [dict(origin='batch', source_version=50, batch_finalized=False, news_count=0),
+                    dict(origin='speed', source_version=2, batch_finalized=False, news_count=4)]:
+            bulk(self.es, [upsert_action(index, key, doc)], refresh=True)
+        self.assertEqual(self.es.get(index=index, id=key)['_source']['news_count'], 4)
+        bulk(self.es, [upsert_action(index, key, dict(origin='batch', source_version=51,
+                                                   batch_finalized=True, news_count=5))], refresh=True)
+        bulk(self.es, [upsert_action(index, key, dict(origin='speed', source_version=100,
+                                                   batch_finalized=False, news_count=99))], refresh=True)
+        self.assertEqual(self.es.get(index=index, id=key)['_source']['news_count'], 5)
 
     def test_batch_authority_revision_and_replay(self):
         index = self.names[FEATURES]
@@ -81,6 +133,23 @@ class ElasticsearchTest(unittest.TestCase):
         for version, status in [(1, "OPEN"), (2, "COMPLETED"), (3, "OPEN")]:
             bulk(self.es, [upsert_action(index, "lifecycle", dict(symbol="LIFE", origin="speed", source_version=version, status=status))], refresh=True)
         self.assertEqual(self.es.get(index=index, id="lifecycle")["_source"]["status"], "COMPLETED")
+
+    def test_batch_finalization_removes_only_superseded_speed_day(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'src'))
+        from stock_pipeline.serving import finalize_speed_events
+        index = self.names[EVENTS]
+        rows = [('old-speed', 'speed', '2026-11-09T18:00:00Z'),
+                ('final-batch', 'batch', '2026-11-09T18:00:00Z'),
+                ('next-speed', 'speed', '2026-11-10T18:00:00Z')]
+        bulk(self.es, [dict(_index=index, _id=key, _source=dict(origin=origin, event_time=at))
+                       for key, origin, at in rows], refresh=True)
+        self.assertEqual(finalize_speed_events('2026-11-10', '2026-11-10', index=index), 1)
+        self.assertTrue(self.es.exists(index=index, id='final-batch'))
+        self.assertTrue(self.es.exists(index=index, id='next-speed'))
+        for key, _, _ in rows:
+            self.es.options(ignore_status=404).delete(index=index, id=key, refresh=True)
 
     def test_bronze_refresh_cannot_erase_gold(self):
         index = self.names[FEATURES]

@@ -20,7 +20,8 @@ else {
   def oldVersion = ctx._source.containsKey('source_version') ? ctx._source.source_version : 0;
   if (ctx._source.status == 'COMPLETED' && params.doc.status == 'OPEN') {
     ctx.op = 'noop';
-  } else if (ctx._source.origin == 'batch' && params.doc.origin == 'speed') {
+  } else if (ctx._source.origin == 'batch' && params.doc.origin == 'speed'
+             && (!ctx._source.containsKey('batch_finalized') || ctx._source.batch_finalized != false)) {
     ctx.op = 'noop';
   } else if (ctx._source.origin == params.doc.origin && params.doc.source_version <= oldVersion
              && !(params.doc.source_version == 0 && oldVersion == 0)) {
@@ -68,19 +69,20 @@ def normalize_document(kind, raw):
             raise ValueError("news_count must be a nonnegative integer")
         key = density_id(doc["symbol"], doc["window_minutes"], doc["window_start"])
     elif kind == "news":
-        if not doc.get("title") or not doc.get("article_id") or not doc.get("published_at"):
-            raise ValueError("news requires article_id, title, published_at")
+        if not doc.get("title") or not doc.get("article_id"):
+            raise ValueError("news requires article_id and title")
+        doc['time_quality'] = 'TRUSTED' if doc.get('published_at') else 'MISSING'
         key = news_id(doc["article_id"], doc["symbol"])
     elif kind == "events":
         flags = [doc.get(f) for f in ("price_anomaly", "volume_anomaly", "news_burst")]
-        if any(type(f) is not bool for f in flags) or not any(flags):
-            raise ValueError("event requires boolean flags and at least one anomaly")
+        if any(f is not None and type(f) is not bool for f in flags) or not any(f is True for f in flags):
+            raise ValueError("event requires boolean/null flags and at least one anomaly")
         event_type = classify_event(*flags)
         if doc.get("event_type", event_type) != event_type:
             raise ValueError("event_type does not match flags")
         doc["event_type"] = event_type
-        if doc.get("status") not in ("OPEN", "COMPLETED"):
-            raise ValueError("status must be OPEN or COMPLETED")
+        if doc.get("status") not in ("OPEN", "COMPLETED", "PARTIAL_BASELINE"):
+            raise ValueError("status must be OPEN, COMPLETED or PARTIAL_BASELINE")
         if doc["status"] == "OPEN" and any(doc.get(f) is not None for f in (
                 "return_after_30m", "return_after_1h", "return_after_1d", "news_count_after_30m")):
             raise ValueError("OPEN event must not claim completed after-event metrics")

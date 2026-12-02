@@ -1,0 +1,133 @@
+# Overlay for docker-compose.yml. Reuses existing serving stack's ES volume through external network.
+services:
+  namenode:
+    ports: !override ['127.0.0.1:9870:9870', '127.0.0.1:8020:8020']
+  datanode:
+    ports: !override ['127.0.0.1:9864:9864']
+  kafka:
+    profiles: !reset []
+    environment:
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+    depends_on:
+      kafka-init: {condition: service_completed_successfully}
+    volumes:
+      - kafka_data:/tmp/kraft-combined-logs
+    healthcheck:
+      test: ['CMD-SHELL', '/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1']
+      interval: 10s
+      timeout: 10s
+      retries: 30
+  kafka-init:
+    image: apache/kafka:3.9.0
+    user: '0'
+    entrypoint: ['sh', '-c', 'chown -R 1000:1000 /tmp/kraft-combined-logs']
+    volumes:
+      - kafka_data:/tmp/kraft-combined-logs
+  spark-job:
+    image: bigdata-lambda:local
+    environment:
+      DATA_ROOT: ${PIPELINE_DATA_ROOT:-hdfs://namenode:8020/data/current}
+      ES_URL: http://stock_market_serving_dashboard_v2-elasticsearch-1:9200
+      ES_DATASET: real
+      ES_INDEX_PREFIX: ${ES_INDEX_PREFIX:-lambda-current-}
+      PYTHONPATH: /opt/project/src:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
+    volumes:
+      - ./src:/opt/project/src:ro
+      - ./tests:/opt/project/tests:ro
+      - ./scripts:/opt/project/scripts:ro
+      - ./data_ingestion:/opt/project/data_ingestion:ro
+      - ./stock_market_serving_dashboard_v2:/opt/project/stock_market_serving_dashboard_v2:ro
+      - ./artifacts:/opt/project/artifacts
+    networks: [default, serving]
+  pipeline:
+    image: bigdata-lambda:local
+    profiles: [tools]
+    entrypoint: ['python3', '-m', 'stock_pipeline.cli']
+    working_dir: /opt/project
+    environment:
+      DATA_ROOT: ${PIPELINE_DATA_ROOT:-hdfs://namenode:8020/data/current}
+      ES_URL: http://stock_market_serving_dashboard_v2-elasticsearch-1:9200
+      ES_DATASET: real
+      ES_INDEX_PREFIX: ${ES_INDEX_PREFIX:-lambda-current-}
+      SPARK_LOCAL_IP: 127.0.0.1
+      PYTHONPATH: /opt/project/src:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
+      PYSPARK_PYTHON: python3
+      HOME: /tmp
+    volumes:
+      - ./src:/opt/project/src:ro
+      - ./reference:/opt/project/reference:ro
+      - ./configs:/opt/project/configs:ro
+      - ./artifacts:/opt/project/artifacts
+      - ./data:/opt/project/data:ro
+      - ./stock_market_serving_dashboard_v2:/opt/project/stock_market_serving_dashboard_v2:ro
+    networks: [default, serving]
+  speed:
+    extends: pipeline
+    profiles: !override [streaming]
+    entrypoint: ['python3', '-m', 'stock_pipeline.streaming']
+    command: ['--config', '${PIPELINE_CONFIG:-artifacts/current/config.yml}']
+    depends_on:
+      namenode: {condition: service_healthy}
+      kafka: {condition: service_healthy}
+    restart: unless-stopped
+  collector:
+    build: ./data_ingestion
+    image: bigdata-collector:local
+    profiles: [live]
+    environment:
+      KAFKA_BROKERS: kafka:9092
+      COLLECTOR_STATE_DIR: /app/state
+      PYTHONUNBUFFERED: '1'
+    volumes:
+      - collector_state:/app/state
+    depends_on:
+      kafka: {condition: service_healthy}
+    restart: unless-stopped
+  bronze-sink:
+    image: bigdata-collector:local
+    profiles: [live]
+    command: ['python', '-u', 'data_ingestion/bronze_sink_consumer.py', '--flush-interval', '3600']
+    environment:
+      KAFKA_BROKERS: kafka:9092
+    volumes:
+      - ./artifacts/live-bronze:/app/data/bronze
+    depends_on:
+      kafka: {condition: service_healthy}
+    restart: unless-stopped
+  news-collector:
+    image: bigdata-collector:local
+    profiles: [live]
+    entrypoint: ['python', '-u', '-m', 'stock_pipeline.collector']
+    command: ['--sources', '/opt/project/configs/news.live.json', '--brokers', 'kafka:9092', '--state', '/app/state/rss.sqlite']
+    environment:
+      PYTHONPATH: /opt/project/src
+    volumes:
+      - ./src:/opt/project/src:ro
+      - ./configs:/opt/project/configs:ro
+      - collector_state:/app/state
+    depends_on:
+      kafka: {condition: service_healthy}
+    restart: unless-stopped
+  dashboard:
+    build: ./stock_market_serving_dashboard_v2
+    image: bigdata-dashboard:local
+    profiles: [dashboard]
+    ports: ['127.0.0.1:8501:8501']
+    environment:
+      ES_URL: http://stock_market_serving_dashboard_v2-elasticsearch-1:9200
+      ES_DATASET: real
+      ES_INDEX_PREFIX: ${ES_INDEX_PREFIX:-lambda-current-}
+    networks: [default, serving]
+    healthcheck:
+      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://localhost:8501/_stcore/health", timeout=5)']
+      interval: 15s
+      timeout: 7s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  kafka_data: {}
+  collector_state: {}
+networks:
+  serving:
+    external: true
+    name: stock_market_serving_dashboard_v2_default

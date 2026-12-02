@@ -1,5 +1,6 @@
 """Elasticsearch serving dashboard for crawled and separately stored demo data."""
 from datetime import datetime, timedelta, timezone
+import os
 from zoneinfo import ZoneInfo
 import pandas as pd
 import plotly.graph_objects as go
@@ -10,6 +11,7 @@ from queries import (available_data, price_series, news_density_series, recent_e
                      related_articles, search_articles, event_summary, news_activity)
 
 VN = ZoneInfo("Asia/Ho_Chi_Minh")
+PRICE_LABEL = "VND (nguồn được khai báo là nghìn VND)" if os.environ.get("ES_INDEX_PREFIX") == "lambda-" else "đơn vị nguồn"
 EVENT_TYPES = ["PRICE_ONLY", "VOLUME_ONLY", "NEWS_ONLY", "PRICE_VOLUME",
                "PRICE_NEWS", "NEWS_VOLUME", "COMPOSITE"]
 st.set_page_config(page_title="VN Market Events", layout="wide")
@@ -60,7 +62,7 @@ def price_chart(frame, events, interval):
                             marker=dict(symbol="x", size=10, color="#9654da"), showlegend=False,
                             name=event["event_type"], hovertext=event["event_type"])
     fig.update_layout(height=380, xaxis_rangeslider_visible=False,
-                      xaxis_title="Thời gian Việt Nam (UTC+7)", yaxis_title="Giá theo đơn vị nguồn")
+                      xaxis_title="Thời gian Việt Nam (UTC+7)", yaxis_title=f"Giá theo {PRICE_LABEL}")
     return fig
 
 
@@ -107,7 +109,7 @@ end = datetime.combine(day_end + timedelta(days=1), datetime.min.time(), tzinfo=
 span = (day_end-day_start).days+1
 interval = "5m" if span <= 2 else "1h" if span <= 14 else "1d"
 st.sidebar.caption(f"Dữ liệu đã nạp: {first_date:%d/%m/%Y} – {last_date:%d/%m/%Y}\n\nĐộ gộp biểu đồ: {interval}. Múi giờ Việt Nam (UTC+7).")
-st.sidebar.caption("Giá và volume giữ nguyên đơn vị nguồn. Chưa xác nhận điều chỉnh giá và ngữ nghĩa volume với crawler.")
+st.sidebar.caption(f"Đơn vị giá: {PRICE_LABEL}. Chưa xác nhận điều chỉnh giá và ngữ nghĩa volume với crawler.")
 
 
 @st.fragment(run_every="60s")
@@ -164,11 +166,12 @@ def live_panel(symbol, start, end, interval, realtime):
                 st.info("Không có OHLCV trong khoảng đã chọn.")
             st.subheader("Danh sách sự kiện")
             chosen = st.multiselect("Loại sự kiện", EVENT_TYPES, default=EVENT_TYPES, key="event-types")
-            statuses = st.multiselect("Trạng thái", ["OPEN", "COMPLETED"], default=["OPEN", "COMPLETED"], key="event-status")
+            statuses = st.multiselect("Trạng thái", ["OPEN", "COMPLETED", "PARTIAL_BASELINE"], default=["OPEN", "COMPLETED", "PARTIAL_BASELINE"], key="event-status")
             filtered, found = recent_events(es, event_ix, symbol, start, end=end, event_types=chosen, statuses=statuses)
             st.caption(f"Hiển thị {len(filtered):,}/{found:,} sự kiện phù hợp. Thống kê được tính trên toàn bộ dữ liệu trong khoảng.")
             if filtered:
-                display_table(filtered, ["event_time", "event_type", "status", "price_anomaly", "volume_anomaly", "news_burst", "return_zscore", "volume_zscore", "news_zscore", "origin"])
+                display_table(filtered, ["event_time", "event_type", "status", "price_anomaly", "volume_anomaly", "news_burst", "return_zscore", "volume_zscore", "news_zscore", "baseline_version", "baseline_quality", "origin"])
+                st.caption("Cờ trống là chưa đủ dữ liệu/baseline. PARTIAL_BASELINE: có tín hiệu bất thường nhưng ít nhất một tín hiệu chưa đánh giá được.")
             else:
                 st.info("Chưa có sự kiện phù hợp. Bản nạp Bronze không tự tính anomaly.")
 
@@ -184,7 +187,8 @@ def live_panel(symbol, start, end, interval, realtime):
             articles, count = search_articles(es, news_ix, None if all_market else symbol, start, end, text)
             st.caption(f"Hiển thị {len(articles):,}/{count:,} bản ánh xạ bài viết (tối đa 100).")
             if articles:
-                display_table(articles, ["published_at", "symbol", "title", "source", "url", "mapping_rule"])
+                display_table(articles, ["published_at", "crawled_at", "time_quality", "symbol", "title", "source", "url", "mapping_rule"])
+                st.caption("Tin có time_quality=MISSING được lọc theo giờ thu thập; chưa dùng để tính mật độ hay gắn vào sự kiện.")
             if events:
                 selected = st.selectbox("Tin quanh sự kiện (±30 phút)", events,
                     format_func=lambda e: f"{pd.Timestamp(e['event_time']).tz_convert(VN):%d/%m %H:%M} · {e['event_type']} · {e['status']}",
@@ -195,6 +199,7 @@ def live_panel(symbol, start, end, interval, realtime):
                     display_table(related, ["published_at", "title", "source", "url"])
 
         with history:
+            st.caption("Thống kê dựa trên các sự kiện đã xử lý và nạp; ngày chưa chấm sự kiện chưa có kết luận về bất thường.")
             st.subheader(f"Phân tích lịch sử {symbol}")
             if not summary["total"]:
                 st.info("Chưa có historical_events/event_analysis từ upstream. Các ô trống không phải kết quả bằng 0.")

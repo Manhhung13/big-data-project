@@ -1,0 +1,7 @@
+.venv
+__pycache__
+big-data-project-crawl-data
+reports
+*.log
+.git
+.env

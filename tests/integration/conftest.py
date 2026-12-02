@@ -7,6 +7,13 @@ def spark():
     os.environ['SPARK_LOCAL_IP']='127.0.0.1'
     s=(SparkSession.builder.master('local[2]').appName('stock-batch-integration')
        .config('spark.sql.session.timeZone','UTC')
+       # Suite kiểm ngữ nghĩa SQL trên dữ liệu nhỏ; tránh Janino biên dịch biểu thức inline khổng lồ.
+       # Runtime codegen mặc định được kiểm riêng bằng pipeline dữ liệu thật.
+       .config('spark.sql.codegen.factoryMode', 'NO_CODEGEN')
+       .config('spark.sql.codegen.wholeStage', 'false')
+       .config('spark.sql.ui.retainedExecutions', '10')
+       .config('spark.ui.retainedJobs', '10')
+       .config('spark.ui.retainedStages', '20')
        .config('spark.sql.shuffle.partitions','2').config('spark.locality.wait','0s').getOrCreate())
     s.sparkContext.setLogLevel('ERROR')
     yield s

@@ -25,7 +25,10 @@ def short_hash(col, length=24):
 def alias_pattern(alias_col):
     r"""Case-insensitive (Unicode) whole-word regex; alias quoted with \Q..\E, never interpreted."""
     quoted = F.regexp_replace(alias_col, r'\\E', r'\\E\\\\E\\Q')
-    return F.concat(F.lit(r'(?iu)(?<![\p{L}\p{N}])\Q'), quoted, F.lit(r'\E(?![\p{L}\p{N}])'))
+    normal = F.concat(F.lit(r'(?iu)(?<![\p{L}\p{N}])\Q'), quoted, F.lit(r'\E(?![\p{L}\p{N}])'))
+    # Quyết định của nhóm Speed: VND còn là đơn vị tiền, chỉ map ticker có ngữ cảnh.
+    context = r'(?iu)(?:(?:cổ phiếu|mã|CP)\s+VND\b|\(VND\))'
+    return F.when(F.upper(F.trim(alias_col)) == 'VND', F.lit(context)).otherwise(normal)
 
 
 def clean_news(bronze, spark, cfg, *, cache_classified=False):

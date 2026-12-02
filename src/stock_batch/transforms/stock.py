@@ -92,7 +92,8 @@ def clean_stock(bronze, spark, cfg, *, cache_classified=False, dates=None):
          .otherwise(F.col('reason_code')))
     if cache_classified:
         from pyspark import StorageLevel
-        classified = classified.persist(StorageLevel.MEMORY_AND_DISK)  # caller unpersists
+        # Hai bản sao JSON chỉ phục vụ parse/ranking; giữ raw_payload gốc cho quarantine.
+        classified = classified.drop('json', 'x').persist(StorageLevel.MEMORY_AND_DISK)  # caller unpersists
 
     out = (classified.where(F.col('reason_code').isNull())
            .withColumn('bar_end', F.expr('bar_start + INTERVAL 1 MINUTE'))

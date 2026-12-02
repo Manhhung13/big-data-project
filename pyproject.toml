@@ -21,4 +21,5 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = [".", "src"]
 markers = ["spark: requires a working Spark/JDK installation", "docker: requires Docker"]

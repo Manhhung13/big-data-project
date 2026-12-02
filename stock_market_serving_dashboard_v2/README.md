@@ -1,5 +1,7 @@
 # Elasticsearch Serving Layer và Dashboard chứng khoán Việt Nam
 
+**Bản tích hợp toàn hệ thống:** xem [hướng dẫn Lambda](../docs/LAMBDA_LOCAL.md). Batch/HDFS/Kafka và Speed Layer nằm ở thư mục gốc, ghi vào index riêng với `ES_INDEX_PREFIX=lambda-`. Các mô tả “upstream/chưa có” bên dưới là phạm vi của bộ import Bronze độc lập, không phải trạng thái toàn bộ nhánh tích hợp.
+
 Module thực hiện phần Serving Layer → End-user Dashboard trong đề xuất: truy vấn giá/volume, mật độ tin, timeline sự kiện và phân tích lịch sử. Có bộ nạp dữ liệu Parquet đang có trong thư mục và sink nhận kết quả Batch/Speed. Dữ liệu crawl và dữ liệu demo được lưu ở các index riêng.
 
 Lệnh import mặc định chọn 30 ngày cuối dữ liệu nguồn; dùng `--days 0 --load` để nạp toàn bộ lịch sử. Chọn **Dữ liệu crawl → Toàn bộ lịch sử** trên dashboard để xem phần đã nạp vào Elasticsearch của bạn.

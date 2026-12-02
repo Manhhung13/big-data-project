@@ -1,0 +1,17 @@
+.git
+.env
+**/.env
+**/.venv
+**/.agents
+**/.tools
+**/.review-backup
+**/__pycache__
+.pytest_cache
+artifacts
+data
+output
+outputs
+*.docx
+stock_market_serving_dashboard_v2/big-data-project-crawl-data
+stock_market_serving_dashboard_v2/reports
+**/*.log
