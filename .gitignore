@@ -34,3 +34,17 @@ stock_market_serving_dashboard_v2/.gitignore
 /spark-warehouse/
 /metastore_db/
 derby.log
+
+# Trạng thái crawler, IDE và môi trường bổ sung từ main
+venv/
+env/
+*$py.class
+data/.collector_state/
+data_ingestion/.last_stock_timestamps.json
+data_ingestion/.seen_news_ids.json
+*.tmp
+checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

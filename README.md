@@ -17,3 +17,5 @@ cd D:\BigData
 Dashboard: http://localhost:8501. HDFS: http://localhost:9870. Dữ liệu tích hợp mới dùng HDFS `/data/current` và index `lambda-current-real-*`; các index cũ được giữ nguyên.
 
 Lần đầu cần chuẩn bị lịch sử và chạy `sync_live.ps1`; watcher sau đó tự đồng bộ khi crawler thấy ngày giao dịch mới. Kết quả đo nằm trong `artifacts/current/` và được tạo lại tại máy chạy; không dùng báo cáo cũ để khẳng định trạng thái đang chạy. Không đưa môi trường Python, log vận hành hoặc cấu hình bí mật lên Git.
+
+Hướng dẫn riêng cho crawler và hợp đồng dữ liệu: [data_ingestion/README.md](data_ingestion/README.md). Snapshot nguồn của nhóm tiếp tục nằm trong `data/bronze/`, phân vùng theo `year=YYYY/month=MM`; bản tích hợp lưu dữ liệu thu thập mới vào namespace và volume riêng.
